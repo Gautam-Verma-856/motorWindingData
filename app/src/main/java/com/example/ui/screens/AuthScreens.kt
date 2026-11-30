@@ -28,23 +28,28 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
-import com.example.viewmodel.AuthState
-import com.example.viewmodel.EmailVerificationStatus
-import com.example.viewmodel.PasswordResetState
-
+import com.example.ui.components.AnimatedCircularCheckmark
 import com.example.ui.components.ErrorDialog
 import com.example.ui.components.LoadingDialog
+import com.example.ui.components.LoginSuccessOverlay
 import com.example.ui.components.SuccessAnimationDialog
+import com.example.ui.components.rememberShakeController
+import com.example.viewmodel.AuthState
 import com.example.viewmodel.AuthViewModel
-
+import com.example.viewmodel.EmailVerificationStatus
+import com.example.viewmodel.PasswordResetState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 val LoginBackgroundGradient = Brush.verticalGradient(
     colors = listOf(
@@ -67,7 +72,8 @@ fun GlassTextField(
     passwordVisible: Boolean = false,
     onPasswordVisibilityChange: () -> Unit = {},
     keyboardType: KeyboardType = if (isPassword) KeyboardType.Password else KeyboardType.Text,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier
 ) {
     OutlinedTextField(
         value = value,
@@ -75,7 +81,7 @@ fun GlassTextField(
         enabled = enabled,
         label = { Text(label, color = Color.White.copy(alpha = 0.7f)) },
         leadingIcon = { Icon(icon, contentDescription = null, tint = Color.White.copy(alpha = 0.7f)) },
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         singleLine = true,
         visualTransformation = if (isPassword && !passwordVisible) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(
@@ -163,16 +169,23 @@ fun GlassLoginButton(
     text: String,
     onClick: () -> Unit,
     isLoading: Boolean,
-    showSuccess: Boolean
+    showSuccess: Boolean,
+    loadingText: String = "Signing in...",
+    successText: String = "Welcome Back!",
+    modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(targetValue = if (isPressed) 0.95f else 1f, label = "buttonScale")
+    val scale by animateFloatAsState(targetValue = if (isPressed && !isLoading && !showSuccess) 0.96f else 1f, label = "buttonScale")
 
     Button(
-        onClick = onClick,
+        onClick = {
+            if (!isLoading && !showSuccess) {
+                onClick()
+            }
+        },
         enabled = !isLoading && !showSuccess,
-        modifier = Modifier
+        modifier = modifier
             .scale(scale)
             .fillMaxWidth()
             .height(56.dp)
@@ -189,19 +202,71 @@ fun GlassLoginButton(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(Color(0xFF3B82F6), Color(0xFF06B6D4))
-                    ),
+                    brush = if (showSuccess) {
+                        Brush.horizontalGradient(colors = listOf(Color(0xFF10B981), Color(0xFF059669)))
+                    } else {
+                        Brush.horizontalGradient(colors = listOf(Color(0xFF3B82F6), Color(0xFF06B6D4)))
+                    },
                     shape = RoundedCornerShape(16.dp)
                 ),
             contentAlignment = Alignment.Center
         ) {
-            if (showSuccess) {
-                Icon(Icons.Default.Check, contentDescription = "Success", tint = Color.White, modifier = Modifier.size(32.dp))
-            } else if (isLoading) {
-                CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-            } else {
-                Text(text, style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
+            AnimatedContent(
+                targetState = when {
+                    showSuccess -> 2
+                    isLoading -> 1
+                    else -> 0
+                },
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                label = "glass_login_button_state"
+            ) { state ->
+                when (state) {
+                    2 -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            AnimatedCircularCheckmark(
+                                size = 28.dp,
+                                strokeWidth = 3.dp,
+                                color = Color.White,
+                                trackColor = Color.White.copy(alpha = 0.25f)
+                            )
+                            Text(
+                                text = successText,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    1 -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.5.dp
+                            )
+                            Text(
+                                text = loadingText,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    else -> {
+                        Text(
+                            text = text,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
         }
     }
@@ -221,6 +286,7 @@ fun AdminLoginScreen(navController: NavController, authViewModel: AuthViewModel)
     val passwordResetState by authViewModel.passwordResetState.collectAsState()
     val currentUser by authViewModel.currentUser.collectAsState()
     val context = LocalContext.current
+    val shakeController = rememberShakeController()
 
     LaunchedEffect(Unit) {
         visible = true
@@ -236,21 +302,32 @@ fun AdminLoginScreen(navController: NavController, authViewModel: AuthViewModel)
                 val user = (authState as AuthState.Success).user
                 if (user.role.equals("admin", ignoreCase = true) && !user.accountStatus.equals("blocked", ignoreCase = true) && !user.accountStatus.equals("suspended", ignoreCase = true)) {
                     showSuccess = true
-                    delay(800)
+                    delay(950)
                     navController.navigate("home") {
                         popUpTo("admin_login") { inclusive = true }
                     }
                     showSuccess = false
                 } else if (user.role.equals("public", ignoreCase = true)) {
+                    showSuccess = false
                     authViewModel.logout()
+                    shakeController.trigger()
                     Toast.makeText(context, "This is a public account. Please use Public Login.", Toast.LENGTH_LONG).show()
                 } else {
+                    showSuccess = false
                     authViewModel.logout()
+                    shakeController.trigger()
                     Toast.makeText(context, "Access Denied: Not an Admin", Toast.LENGTH_SHORT).show()
                 }
             }
-            // Error is handled by ErrorDialog composable below
-            else -> {}
+            is AuthState.Error -> {
+                showSuccess = false
+                shakeController.trigger()
+            }
+            else -> {
+                if (authState !is AuthState.Success) {
+                    showSuccess = false
+                }
+            }
         }
     }
 
@@ -330,70 +407,96 @@ fun AdminLoginScreen(navController: NavController, authViewModel: AuthViewModel)
             enter = fadeIn(animationSpec = tween(800)) + slideInVertically(initialOffsetY = { 50 }, animationSpec = tween(800)),
             modifier = Modifier.align(Alignment.Center)
         ) {
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp)
-                    .clip(RoundedCornerShape(30.dp))
-                    .background(GlassContainerColor)
-                    .border(1.dp, GlassBorderColor, RoundedCornerShape(30.dp))
-                    .padding(32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .offset { IntOffset(shakeController.offsetX.value.roundToInt(), 0) }
+                    .testTag("admin_login_card")
             ) {
-                Box(
+                Column(
                     modifier = Modifier
-                        .size(80.dp)
-                        .background(Color.White.copy(alpha = 0.1f), RoundedCornerShape(24.dp))
-                        .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(24.dp)),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(30.dp))
+                        .background(GlassContainerColor)
+                        .border(1.dp, GlassBorderColor, RoundedCornerShape(30.dp))
+                        .padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(Icons.Default.Lock, contentDescription = "Admin", tint = Color(0xFF06B6D4), modifier = Modifier.size(40.dp))
-                }
-                Spacer(modifier = Modifier.height(24.dp))
-                Text(
-                    text = "Admin Login",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Sign in to manage motor winding data",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.7f),
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(32.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(80.dp)
+                            .background(Color.White.copy(alpha = 0.1f), RoundedCornerShape(24.dp))
+                            .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(24.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Lock, contentDescription = "Admin", tint = Color(0xFF06B6D4), modifier = Modifier.size(40.dp))
+                    }
+                    Spacer(modifier = Modifier.height(24.dp))
+                    Text(
+                        text = "Admin Login",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Sign in to manage motor winding data",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.7f),
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(32.dp))
 
-                GlassTextField(
-                    value = email,
-                    onValueChange = { email = it },
-                    label = "Admin Email / ID",
-                    icon = Icons.Default.Email
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                GlassTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = "Password",
-                    icon = Icons.Default.Lock,
-                    isPassword = true,
-                    passwordVisible = passwordVisible,
-                    onPasswordVisibilityChange = { passwordVisible = !passwordVisible }
-                )
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                    TextButton(onClick = { showForgotDialog = true }) {
-                        Text("Forgot Password?", color = Color(0xFF06B6D4), fontWeight = FontWeight.SemiBold)
+                    GlassTextField(
+                        value = email,
+                        onValueChange = { email = it },
+                        label = "Admin Email / ID",
+                        icon = Icons.Default.Email,
+                        enabled = authState !is AuthState.Loading && !showSuccess,
+                        modifier = Modifier.testTag("admin_email_input")
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    GlassTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = "Password",
+                        icon = Icons.Default.Lock,
+                        isPassword = true,
+                        passwordVisible = passwordVisible,
+                        onPasswordVisibilityChange = { passwordVisible = !passwordVisible },
+                        enabled = authState !is AuthState.Loading && !showSuccess,
+                        modifier = Modifier.testTag("admin_password_input")
+                    )
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                        TextButton(
+                            onClick = { showForgotDialog = true },
+                            enabled = authState !is AuthState.Loading && !showSuccess
+                        ) {
+                            Text("Forgot Password?", color = Color(0xFF06B6D4), fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    GlassLoginButton(
+                        text = "Login",
+                        onClick = { authViewModel.loginAdmin(email.trim(), password) },
+                        isLoading = authState is AuthState.Loading,
+                        showSuccess = showSuccess,
+                        loadingText = "Signing in...",
+                        successText = "Welcome Back!",
+                        modifier = Modifier.testTag("admin_login_button")
+                    )
+
+                    if (showSuccess) {
+                        Spacer(modifier = Modifier.height(16.dp))
+                        LoginSuccessOverlay(
+                            visible = true,
+                            title = "Welcome Back!",
+                            subtitle = "Signed in as Admin"
+                        )
                     }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
-                
-                GlassLoginButton(
-                    text = "Login",
-                    onClick = { authViewModel.loginAdmin(email.trim(), password) },
-                    isLoading = authState is AuthState.Loading,
-                    showSuccess = showSuccess
-                )
             }
         }
 
@@ -424,6 +527,7 @@ fun PublicLoginScreen(navController: NavController, authViewModel: AuthViewModel
     val authState by authViewModel.authState.collectAsState()
     val passwordResetState by authViewModel.passwordResetState.collectAsState()
     val context = LocalContext.current
+    val shakeController = rememberShakeController()
 
     LaunchedEffect(Unit) {
         visible = true
@@ -439,20 +543,31 @@ fun PublicLoginScreen(navController: NavController, authViewModel: AuthViewModel
                 val user = (authState as AuthState.Success).user
                 if (user.role.equals("public", ignoreCase = true) && user.emailVerified && user.accountStatus.equals("active", ignoreCase = true)) {
                     showSuccess = true
-                    delay(800)
+                    delay(950)
                     navController.navigate("home") {
                         popUpTo("public_login") { inclusive = true }
                     }
                     showSuccess = false
                 } else if (user.role.equals("admin", ignoreCase = true)) {
+                    showSuccess = false
                     authViewModel.logout()
+                    shakeController.trigger()
                     Toast.makeText(context, "This is an admin account. Please use Admin Login.", Toast.LENGTH_LONG).show()
                 } else {
+                    showSuccess = false
                     authViewModel.logout()
+                    shakeController.trigger()
                 }
             }
-            // Error is handled by ErrorDialog composable below
-            else -> {}
+            is AuthState.Error -> {
+                showSuccess = false
+                shakeController.trigger()
+            }
+            else -> {
+                if (authState !is AuthState.Success) {
+                    showSuccess = false
+                }
+            }
         }
     }
 
@@ -551,85 +666,117 @@ fun PublicLoginScreen(navController: NavController, authViewModel: AuthViewModel
             enter = fadeIn(animationSpec = tween(800)) + slideInVertically(initialOffsetY = { 50 }, animationSpec = tween(800)),
             modifier = Modifier.align(Alignment.Center)
         ) {
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp)
-                    .clip(RoundedCornerShape(30.dp))
-                    .background(GlassContainerColor)
-                    .border(1.dp, GlassBorderColor, RoundedCornerShape(30.dp))
-                    .padding(32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .offset { IntOffset(shakeController.offsetX.value.roundToInt(), 0) }
+                    .testTag("public_login_card")
             ) {
-                Box(
+                Column(
                     modifier = Modifier
-                        .size(80.dp)
-                        .background(Color.White.copy(alpha = 0.1f), RoundedCornerShape(24.dp))
-                        .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(24.dp)),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(30.dp))
+                        .background(GlassContainerColor)
+                        .border(1.dp, GlassBorderColor, RoundedCornerShape(30.dp))
+                        .padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(Icons.Rounded.Person, contentDescription = "Public", tint = Color(0xFF3B82F6), modifier = Modifier.size(40.dp))
-                }
-                Spacer(modifier = Modifier.height(24.dp))
-                Text(
-                    text = "Public Login",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Sign in to view and submit motor data",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.7f),
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(32.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(80.dp)
+                            .background(Color.White.copy(alpha = 0.1f), RoundedCornerShape(24.dp))
+                            .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(24.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.Person, contentDescription = "Public", tint = Color(0xFF3B82F6), modifier = Modifier.size(40.dp))
+                    }
+                    Spacer(modifier = Modifier.height(24.dp))
+                    Text(
+                        text = "Public Login",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Sign in to view and submit motor data",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.7f),
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(32.dp))
 
-                GlassTextField(
-                    value = email,
-                    onValueChange = { email = it },
-                    label = "Email",
-                    icon = Icons.Default.Email
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                GlassTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = "Password",
-                    icon = Icons.Default.Lock,
-                    isPassword = true,
-                    passwordVisible = passwordVisible,
-                    onPasswordVisibilityChange = { passwordVisible = !passwordVisible }
-                )
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                    TextButton(onClick = { showForgotDialog = true }) {
-                        Text("Forgot Password?", color = Color(0xFF06B6D4), fontWeight = FontWeight.SemiBold)
+                    GlassTextField(
+                        value = email,
+                        onValueChange = { email = it },
+                        label = "Email",
+                        icon = Icons.Default.Email,
+                        enabled = authState !is AuthState.Loading && !showSuccess,
+                        modifier = Modifier.testTag("public_email_input")
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    GlassTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = "Password",
+                        icon = Icons.Default.Lock,
+                        isPassword = true,
+                        passwordVisible = passwordVisible,
+                        onPasswordVisibilityChange = { passwordVisible = !passwordVisible },
+                        enabled = authState !is AuthState.Loading && !showSuccess,
+                        modifier = Modifier.testTag("public_password_input")
+                    )
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                        TextButton(
+                            onClick = { showForgotDialog = true },
+                            enabled = authState !is AuthState.Loading && !showSuccess
+                        ) {
+                            Text("Forgot Password?", color = Color(0xFF06B6D4), fontWeight = FontWeight.SemiBold)
+                        }
                     }
-                }
-                Spacer(modifier = Modifier.height(16.dp))
-                
-                GlassLoginButton(
-                    text = "Login",
-                    onClick = { authViewModel.loginPublic(email.trim(), password) },
-                    isLoading = authState is AuthState.Loading,
-                    showSuccess = showSuccess
-                )
-                
-                Spacer(modifier = Modifier.height(20.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(onClick = { navController.navigate("public_register") }) {
-                        Text("Create Account", color = Color(0xFF06B6D4), fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    GlassLoginButton(
+                        text = "Login",
+                        onClick = { authViewModel.loginPublic(email.trim(), password) },
+                        isLoading = authState is AuthState.Loading,
+                        showSuccess = showSuccess,
+                        loadingText = "Signing in...",
+                        successText = "Welcome Back!",
+                        modifier = Modifier.testTag("public_login_button")
+                    )
+
+                    if (showSuccess) {
+                        Spacer(modifier = Modifier.height(16.dp))
+                        LoginSuccessOverlay(
+                            visible = true,
+                            title = "Welcome Back!",
+                            subtitle = "Signed in to Motor Winding Data"
+                        )
                     }
-                    TextButton(onClick = { navController.navigate("admin_login") }) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Admin Login", color = Color.White.copy(alpha = 0.9f), fontWeight = FontWeight.SemiBold)
+
+                    Spacer(modifier = Modifier.height(20.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = { navController.navigate("public_register") },
+                            enabled = authState !is AuthState.Loading && !showSuccess
+                        ) {
+                            Text("Create Account", color = Color(0xFF06B6D4), fontWeight = FontWeight.Bold)
+                        }
+                        TextButton(
+                            onClick = { navController.navigate("admin_login") },
+                            enabled = authState !is AuthState.Loading && !showSuccess
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Admin Login", color = Color.White.copy(alpha = 0.9f), fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }
@@ -734,11 +881,16 @@ fun PublicRegisterScreen(navController: NavController, authViewModel: AuthViewMo
     var confirmPassword by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var confirmPasswordVisible by remember { mutableStateOf(false) }
+    var validationError by remember { mutableStateOf<String?>(null) }
+    var showRegistrationSuccessDialog by remember { mutableStateOf(false) }
+    var acknowledgedRegisteredEmail by remember { mutableStateOf<String?>(null) }
 
     val authState by authViewModel.authState.collectAsState()
     val registeredEmail by authViewModel.registeredEmail.collectAsState()
     val emailVerificationStatus by authViewModel.emailVerificationStatus.collectAsState()
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val shakeController = rememberShakeController()
 
     DisposableEffect(Unit) {
         onDispose {
@@ -746,9 +898,35 @@ fun PublicRegisterScreen(navController: NavController, authViewModel: AuthViewMo
         }
     }
 
+    LaunchedEffect(registeredEmail) {
+        if (registeredEmail != null && registeredEmail != acknowledgedRegisteredEmail) {
+            showRegistrationSuccessDialog = true
+        }
+    }
+
+    LaunchedEffect(authState) {
+        if (authState is AuthState.Error) {
+            shakeController.trigger()
+        }
+    }
+
+    if (showRegistrationSuccessDialog && registeredEmail != null) {
+        SuccessAnimationDialog(
+            title = "Registration Submitted Successfully!",
+            message = "Your Account Is Waiting for Admin Approval.\n\nA verification email has been sent to ${registeredEmail!!}. Please verify your email and wait for Admin approval.",
+            showConfetti = true,
+            doneButtonText = "Done",
+            onDismiss = {
+                acknowledgedRegisteredEmail = registeredEmail
+                showRegistrationSuccessDialog = false
+            }
+        )
+    }
+
     if (authState is AuthState.Error) {
         val errorMsg = (authState as AuthState.Error).message
         ErrorDialog(
+            title = "Registration Failed",
             message = errorMsg,
             onDismiss = { authViewModel.resetState() }
         )
@@ -991,10 +1169,12 @@ fun PublicRegisterScreen(navController: NavController, authViewModel: AuthViewMo
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .offset { IntOffset(shakeController.offsetX.value.roundToInt(), 0) }
                         .clip(RoundedCornerShape(30.dp))
                         .background(GlassContainerColor)
                         .border(1.dp, GlassBorderColor, RoundedCornerShape(30.dp))
-                        .padding(24.dp),
+                        .padding(24.dp)
+                        .testTag("public_register_card"),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
@@ -1011,20 +1191,43 @@ fun PublicRegisterScreen(navController: NavController, authViewModel: AuthViewMo
                     )
                     Spacer(modifier = Modifier.height(20.dp))
 
+                    validationError?.let { err ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.9f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 14.dp)
+                                .testTag("register_validation_error")
+                        ) {
+                            Text(
+                                text = err,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+
                     GlassTextField(
                         value = name,
-                        onValueChange = { name = it },
+                        onValueChange = { name = it; validationError = null },
                         label = "Full Name",
-                        icon = Icons.Rounded.Person
+                        icon = Icons.Rounded.Person,
+                        enabled = authState !is AuthState.Loading,
+                        modifier = Modifier.testTag("register_name_input")
                     )
                     Spacer(modifier = Modifier.height(14.dp))
 
                     GlassTextField(
                         value = email,
-                        onValueChange = { email = it },
+                        onValueChange = { email = it; validationError = null },
                         label = "Email Address",
                         icon = Icons.Default.Email,
-                        keyboardType = KeyboardType.Email
+                        keyboardType = KeyboardType.Email,
+                        enabled = authState !is AuthState.Loading,
+                        modifier = Modifier.testTag("register_email_input")
                     )
                     Spacer(modifier = Modifier.height(14.dp))
 
@@ -1033,78 +1236,85 @@ fun PublicRegisterScreen(navController: NavController, authViewModel: AuthViewMo
                         onValueChange = { input ->
                             if (input.length <= 13) {
                                 mobile = input
+                                validationError = null
                             }
                         },
                         label = "Mobile Number (10 Digits)",
                         icon = Icons.Rounded.Phone,
-                        keyboardType = KeyboardType.Phone
+                        keyboardType = KeyboardType.Phone,
+                        enabled = authState !is AuthState.Loading,
+                        modifier = Modifier.testTag("register_mobile_input")
                     )
                     Spacer(modifier = Modifier.height(14.dp))
 
                     GlassTextField(
                         value = password,
-                        onValueChange = { password = it },
+                        onValueChange = { password = it; validationError = null },
                         label = "Password (min 6 chars)",
                         icon = Icons.Default.Lock,
                         isPassword = true,
                         passwordVisible = passwordVisible,
-                        onPasswordVisibilityChange = { passwordVisible = !passwordVisible }
+                        onPasswordVisibilityChange = { passwordVisible = !passwordVisible },
+                        enabled = authState !is AuthState.Loading,
+                        modifier = Modifier.testTag("register_password_input")
                     )
                     Spacer(modifier = Modifier.height(14.dp))
 
                     GlassTextField(
                         value = confirmPassword,
-                        onValueChange = { confirmPassword = it },
+                        onValueChange = { confirmPassword = it; validationError = null },
                         label = "Confirm Password",
                         icon = Icons.Default.Lock,
                         isPassword = true,
                         passwordVisible = confirmPasswordVisible,
-                        onPasswordVisibilityChange = { confirmPasswordVisible = !confirmPasswordVisible }
+                        onPasswordVisibilityChange = { confirmPasswordVisible = !confirmPasswordVisible },
+                        enabled = authState !is AuthState.Loading,
+                        modifier = Modifier.testTag("register_confirm_password_input")
                     )
                     Spacer(modifier = Modifier.height(26.dp))
 
                     GlassLoginButton(
                         text = "Register",
                         onClick = {
-                            if (name.isBlank()) {
-                                Toast.makeText(context, "Please enter your full name", Toast.LENGTH_SHORT).show()
+                            if (authState is AuthState.Loading) return@GlassLoginButton
+                            val errorMsg = when {
+                                name.isBlank() -> "Please enter your full name"
+                                email.isBlank() || !android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches() ->
+                                    "Please enter a valid email address"
+                                authViewModel.formatIndianPhoneNumber(mobile) == null ->
+                                    "Please enter a valid 10-digit Indian mobile number"
+                                password.isBlank() || password.length < 6 ->
+                                    "Password must be at least 6 characters"
+                                confirmPassword.isBlank() -> "Please confirm your password"
+                                password != confirmPassword -> "Passwords do not match"
+                                else -> null
+                            }
+                            if (errorMsg != null) {
+                                validationError = errorMsg
+                                Toast.makeText(context, errorMsg, Toast.LENGTH_SHORT).show()
+                                coroutineScope.launch { shakeController.trigger() }
                                 return@GlassLoginButton
                             }
-                            if (email.isBlank() || !android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
-                                Toast.makeText(context, "Please enter a valid email address", Toast.LENGTH_SHORT).show()
-                                return@GlassLoginButton
-                            }
-                            val formattedMobile = authViewModel.formatIndianPhoneNumber(mobile)
-                            if (formattedMobile == null) {
-                                Toast.makeText(context, "Please enter a valid 10-digit Indian mobile number", Toast.LENGTH_SHORT).show()
-                                return@GlassLoginButton
-                            }
-                            if (password.isBlank() || password.length < 6) {
-                                Toast.makeText(context, "Password must be at least 6 characters", Toast.LENGTH_SHORT).show()
-                                return@GlassLoginButton
-                            }
-                            if (confirmPassword.isBlank()) {
-                                Toast.makeText(context, "Please confirm your password", Toast.LENGTH_SHORT).show()
-                                return@GlassLoginButton
-                            }
-                            if (password != confirmPassword) {
-                                Toast.makeText(context, "Passwords do not match", Toast.LENGTH_SHORT).show()
-                                return@GlassLoginButton
-                            }
+                            validationError = null
                             authViewModel.register(
                                 name = name.trim(),
                                 email = email.trim(),
-                                mobile = formattedMobile,
+                                mobile = authViewModel.formatIndianPhoneNumber(mobile)!!,
                                 pass = password
                             )
                         },
                         isLoading = authState is AuthState.Loading,
-                        showSuccess = false
+                        showSuccess = false,
+                        loadingText = "Submitting...",
+                        modifier = Modifier.testTag("register_submit_button")
                     )
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    TextButton(onClick = { navController.navigateUp() }) {
+                    TextButton(
+                        onClick = { navController.navigateUp() },
+                        enabled = authState !is AuthState.Loading
+                    ) {
                         Text(
                             text = "Already have an account? Login",
                             color = Color(0xFF06B6D4),

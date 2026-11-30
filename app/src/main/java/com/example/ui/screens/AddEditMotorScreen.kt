@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.PickVisualMediaRequest
@@ -18,6 +19,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,23 +28,37 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
+import com.example.model.DuplicateMatchResult
 import com.example.model.MotorConnectionOptions
 import com.example.model.SinglePhaseCategories
 import com.example.model.SinglePhaseMotor
 import com.example.model.ThreePhaseMotor
+import com.example.ui.components.DuplicateCheckErrorDialog
+import com.example.ui.components.DuplicateWarningDialog
+import com.example.ui.components.ErrorDialog
+import com.example.ui.components.LoadingDialog
+import com.example.ui.components.MotorReviewConfirmationDialog
+import com.example.ui.components.MotorReviewDraft
+import com.example.ui.components.SuccessAnimationDialog
+import com.example.viewmodel.AuthViewModel
+import com.example.viewmodel.DuplicateCheckState
 import com.example.viewmodel.MotorViewModel
 import com.example.viewmodel.UiState
-import com.example.viewmodel.AuthViewModel
 import kotlinx.coroutines.launch
-import com.example.ui.components.LoadingDialog
-import com.example.ui.components.SuccessAnimationDialog
-import com.example.ui.components.ErrorDialog
+
+private val StringListSaver = listSaver<List<String>, String>(
+    save = { it.toList() },
+    restore = { it.toList() }
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,38 +84,49 @@ fun AddEditMotorScreen(
     val threePhaseMotors by motorViewModel.threePhaseMotors.collectAsState()
     val searchResults by motorViewModel.searchResults.collectAsState()
     val uiState by motorViewModel.uiState.collectAsState()
+    val duplicateCheckState by motorViewModel.duplicateCheckState.collectAsState()
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
-    var existingPhotoUrls by remember { mutableStateOf<List<String>>(emptyList()) }
-    var photoUrl by remember { mutableStateOf("") }
-    var companyName by remember { mutableStateOf("") }
-    var hp by remember { mutableStateOf("") }
-    var capacitor by remember { mutableStateOf("") }
-    var rpm by remember { mutableStateOf("") }
-    var amps by remember { mutableStateOf("") }
-    var coilSize by remember { mutableStateOf("") }
-    var selectedConnectionOption by remember { mutableStateOf("") }
-    var customConnection by remember { mutableStateOf("") }
-    var runningPitch by remember { mutableStateOf("") }
-    var runningTurn by remember { mutableStateOf("") }
-    var runningSwg by remember { mutableStateOf("") }
-    var runningWeight by remember { mutableStateOf("") }
-    var startingPitch by remember { mutableStateOf("") }
-    var startingTurn by remember { mutableStateOf("") }
-    var startingSwg by remember { mutableStateOf("") }
-    var startingWeight by remember { mutableStateOf("") }
+    var hasInitializedFormSession by rememberSaveable(type, id) { mutableStateOf(false) }
+    LaunchedEffect(type, id) {
+        if (!hasInitializedFormSession) {
+            motorViewModel.resetDuplicateCheckState()
+            motorViewModel.resetUiState()
+            hasInitializedFormSession = true
+        }
+    }
 
-    var slot by remember { mutableStateOf("") }
-    var pitch by remember { mutableStateOf("") }
-    var turn by remember { mutableStateOf("") }
-    var swg by remember { mutableStateOf("") }
-    var weight by remember { mutableStateOf("") }
-    
-    var selectedImageUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
-    var existingCreatedBy by remember { mutableStateOf("") }
-    var existingCreatedByName by remember { mutableStateOf("") }
-    var existingStatus by remember { mutableStateOf("approved") }
+    var existingPhotoUrls by rememberSaveable(stateSaver = StringListSaver) { mutableStateOf(emptyList()) }
+    var photoUrl by rememberSaveable { mutableStateOf("") }
+    var companyName by rememberSaveable { mutableStateOf("") }
+    var hp by rememberSaveable { mutableStateOf("") }
+    var capacitor by rememberSaveable { mutableStateOf("") }
+    var rpm by rememberSaveable { mutableStateOf("") }
+    var amps by rememberSaveable { mutableStateOf("") }
+    var coilSize by rememberSaveable { mutableStateOf("") }
+    var selectedConnectionOption by rememberSaveable { mutableStateOf("") }
+    var customConnection by rememberSaveable { mutableStateOf("") }
+    var runningPitch by rememberSaveable { mutableStateOf("") }
+    var runningTurn by rememberSaveable { mutableStateOf("") }
+    var runningSwg by rememberSaveable { mutableStateOf("") }
+    var runningWeight by rememberSaveable { mutableStateOf("") }
+    var startingPitch by rememberSaveable { mutableStateOf("") }
+    var startingTurn by rememberSaveable { mutableStateOf("") }
+    var startingSwg by rememberSaveable { mutableStateOf("") }
+    var startingWeight by rememberSaveable { mutableStateOf("") }
+
+    var slot by rememberSaveable { mutableStateOf("") }
+    var pitch by rememberSaveable { mutableStateOf("") }
+    var turn by rememberSaveable { mutableStateOf("") }
+    var swg by rememberSaveable { mutableStateOf("") }
+    var weight by rememberSaveable { mutableStateOf("") }
+
+    var selectedImageUriStrings by rememberSaveable(stateSaver = StringListSaver) { mutableStateOf(emptyList()) }
+    val selectedImageUris = remember(selectedImageUriStrings) { selectedImageUriStrings.map(Uri::parse) }
+    var existingCreatedBy by rememberSaveable { mutableStateOf("") }
+    var existingCreatedByName by rememberSaveable { mutableStateOf("") }
+    var existingStatus by rememberSaveable { mutableStateOf("approved") }
     val defaultCategory = remember(type, initialCategory) {
         if (type == "single") {
             if (!initialCategory.isNullOrBlank()) SinglePhaseCategories.resolveEditableCategory(initialCategory)
@@ -107,11 +135,13 @@ fun AddEditMotorScreen(
             if (!initialCategory.isNullOrBlank()) initialCategory else "Monoblock"
         }
     }
-    var category by remember(id, defaultCategory) { mutableStateOf(defaultCategory) }
+    var category by rememberSaveable(id, defaultCategory) { mutableStateOf(defaultCategory) }
     var isUploading by remember { mutableStateOf(false) }
     var uploadProgress by remember { mutableStateOf(0) }
     var totalUploads by remember { mutableStateOf(0) }
-    var isLoadedForId by remember(id) { mutableStateOf(false) }
+    var photoUploadError by remember { mutableStateOf<String?>(null) }
+    var showReviewDialog by rememberSaveable(type, id) { mutableStateOf(false) }
+    var isLoadedForId by rememberSaveable(id) { mutableStateOf(false) }
 
     val totalPhotos = existingPhotoUrls.size + selectedImageUris.size
 
@@ -121,7 +151,7 @@ fun AddEditMotorScreen(
         if (uris.isNotEmpty()) {
             val remainingSlots = 6 - (existingPhotoUrls.size + selectedImageUris.size)
             if (remainingSlots > 0) {
-                selectedImageUris = selectedImageUris + uris.take(remainingSlots)
+                selectedImageUriStrings = selectedImageUriStrings + uris.take(remainingSlots).map { it.toString() }
             } else {
                 Toast.makeText(context, "Maximum 6 photos allowed. Remove existing photos first.", Toast.LENGTH_SHORT).show()
             }
@@ -198,28 +228,348 @@ fun AddEditMotorScreen(
         }
     }
 
-    // State dialogs handled in Compose UI tree
+    val userSnapshot = currentUser
+    val isPublicUser = userSnapshot?.isAdmin() != true
+    val actualId = if (id == "new") "" else id ?: ""
+    val authUid = runCatching { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid }.getOrNull() ?: ""
+    val effectiveUid = userSnapshot?.id?.ifBlank { authUid } ?: authUid
+    val effectiveUserName = userSnapshot?.name?.ifBlank { "Public User" } ?: "Public User"
+    val finalStatus = if (isPublicUser) {
+        "pending"
+    } else if (actualId.isNotEmpty()) {
+        existingStatus.ifBlank { "approved" }
+    } else {
+        "approved"
+    }
+    val finalCreatedBy = if (isPublicUser) {
+        effectiveUid
+    } else {
+        if (actualId.isNotEmpty()) existingCreatedBy.ifEmpty { effectiveUid } else effectiveUid
+    }
+    val finalCreatedByName = if (isPublicUser) {
+        effectiveUserName
+    } else {
+        if (actualId.isNotEmpty()) existingCreatedByName else effectiveUserName
+    }
+    val finalConnection = MotorConnectionOptions.resolveForSave(selectedConnectionOption, customConnection)
 
+    fun buildSinglePhasePayload(
+        photoUrls: List<String>,
+        bypassMatches: List<DuplicateMatchResult> = emptyList()
+    ): SinglePhaseMotor {
+        val isBypassed = bypassMatches.isNotEmpty()
+        return SinglePhaseMotor(
+            id = actualId,
+            category = category,
+            photoUrl = photoUrls.firstOrNull() ?: photoUrl,
+            photoUrls = photoUrls,
+            companyName = companyName.trim(),
+            hp = hp.trim(),
+            capacitor = capacitor.trim(),
+            rpm = rpm.trim(),
+            amps = amps.trim(),
+            coilSize = coilSize.trim(),
+            connection = finalConnection,
+            runningPitch = runningPitch.trim(),
+            runningTurn = runningTurn.trim(),
+            runningSwg = runningSwg.trim(),
+            runningWeight = runningWeight.trim(),
+            startingPitch = startingPitch.trim(),
+            startingTurn = startingTurn.trim(),
+            startingSwg = startingSwg.trim(),
+            startingWeight = startingWeight.trim(),
+            status = finalStatus,
+            createdBy = finalCreatedBy,
+            createdByName = finalCreatedByName,
+            duplicateWarningBypassed = isBypassed,
+            duplicateMatchedIds = bypassMatches.map { it.id }.distinct(),
+            duplicateBypassLevel = bypassMatches.firstOrNull()?.matchLevel?.name ?: "",
+            duplicateBypassedAt = if (isBypassed) System.currentTimeMillis() else 0L
+        )
+    }
 
-    if (uiState is UiState.Loading) {
-        LoadingDialog("Saving Motor Data...")
-    } else if (isUploading) {
+    fun buildThreePhasePayload(
+        photoUrls: List<String>,
+        bypassMatches: List<DuplicateMatchResult> = emptyList()
+    ): ThreePhaseMotor {
+        val isBypassed = bypassMatches.isNotEmpty()
+        return ThreePhaseMotor(
+            id = actualId,
+            category = category,
+            photoUrl = photoUrls.firstOrNull() ?: photoUrl,
+            photoUrls = photoUrls,
+            name = companyName.trim(),
+            slot = slot.trim(),
+            hp = hp.trim(),
+            rpm = rpm.trim(),
+            amps = amps.trim(),
+            coilSize = coilSize.trim(),
+            connection = finalConnection,
+            pitch = pitch.trim(),
+            turn = turn.trim(),
+            swg = swg.trim(),
+            weight = weight.trim(),
+            status = finalStatus,
+            createdBy = finalCreatedBy,
+            createdByName = finalCreatedByName,
+            duplicateWarningBypassed = isBypassed,
+            duplicateMatchedIds = bypassMatches.map { it.id }.distinct(),
+            duplicateBypassLevel = bypassMatches.firstOrNull()?.matchLevel?.name ?: "",
+            duplicateBypassedAt = if (isBypassed) System.currentTimeMillis() else 0L
+        )
+    }
+
+    fun uploadPhotosAndSave(bypassMatches: List<DuplicateMatchResult> = emptyList()) {
+        if (isUploading || uiState is UiState.Loading || uiState is UiState.Success) return
+        coroutineScope.launch {
+            photoUploadError = null
+            var finalPhotoUrls = existingPhotoUrls
+            if (selectedImageUris.isNotEmpty()) {
+                isUploading = true
+                val newUrls = mutableListOf<String>()
+                totalUploads = selectedImageUris.size
+                uploadProgress = 0
+                for (uri in selectedImageUris) {
+                    val uploadResult = motorViewModel.uploadPhoto(context, uri)
+                    if (uploadResult.isSuccess) {
+                        newUrls.add(uploadResult.getOrNull() ?: "")
+                        uploadProgress++
+                    } else {
+                        isUploading = false
+                        showReviewDialog = false
+                        val errorMsg = uploadResult.exceptionOrNull()?.message ?: "Unknown error"
+                        photoUploadError = "Photo upload failed: $errorMsg"
+                        return@launch
+                    }
+                }
+                finalPhotoUrls = existingPhotoUrls + newUrls
+                isUploading = false
+            }
+
+            if (type == "single") {
+                motorViewModel.saveSinglePhase(buildSinglePhasePayload(finalPhotoUrls, bypassMatches))
+            } else {
+                motorViewModel.saveThreePhase(buildThreePhasePayload(finalPhotoUrls, bypassMatches))
+            }
+        }
+    }
+
+    fun validateAndCheckDuplicatesOrSave() {
+        if (isUploading || uiState is UiState.Loading || uiState is UiState.Success || duplicateCheckState is DuplicateCheckState.Checking) {
+            return
+        }
+        if (companyName.isBlank()) {
+            Toast.makeText(
+                context,
+                if (type == "single") "Please enter Company Name" else "Please enter Motor/Company Name",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        if (hp.isBlank()) {
+            Toast.makeText(context, "Please enter HP rating", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (selectedConnectionOption == MotorConnectionOptions.OPTION_OTHER && customConnection.isBlank()) {
+            Toast.makeText(context, "Please enter custom connection", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (isPublicUser && actualId.isNotEmpty()) {
+            Toast.makeText(context, "Permission denied: Public users cannot edit motor data.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (actualId.isEmpty()) {
+            // New motor entry: ALWAYS run Smart Duplicate Detection before uploading/saving
+            val isAdmin = !isPublicUser
+            if (type == "single") {
+                motorViewModel.checkSinglePhaseDuplicates(
+                    candidate = buildSinglePhasePayload(existingPhotoUrls),
+                    isAdmin = isAdmin,
+                    currentUserId = effectiveUid,
+                    onNoDuplicates = { uploadPhotosAndSave(emptyList()) }
+                )
+            } else {
+                motorViewModel.checkThreePhaseDuplicates(
+                    candidate = buildThreePhasePayload(existingPhotoUrls),
+                    isAdmin = isAdmin,
+                    currentUserId = effectiveUid,
+                    onNoDuplicates = { uploadPhotosAndSave(emptyList()) }
+                )
+            }
+        } else {
+            uploadPhotosAndSave(emptyList())
+        }
+    }
+
+    var hideDuplicateDialogWhileInspecting by rememberSaveable(type, id) { mutableStateOf(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hideDuplicateDialogWhileInspecting = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(duplicateCheckState, uiState) {
+        if (duplicateCheckState is DuplicateCheckState.DuplicatesFound ||
+            duplicateCheckState is DuplicateCheckState.Error ||
+            uiState is UiState.Success ||
+            uiState is UiState.Error
+        ) {
+            showReviewDialog = false
+        }
+    }
+
+    BackHandler {
+        if (showReviewDialog) {
+            if (!isUploading && uiState !is UiState.Loading && duplicateCheckState !is DuplicateCheckState.Checking) {
+                showReviewDialog = false
+            }
+        } else {
+            motorViewModel.resetDuplicateCheckState()
+            navController.navigateUp()
+        }
+    }
+
+    val isConfirmProcessing = isUploading ||
+        uiState is UiState.Loading ||
+        duplicateCheckState is DuplicateCheckState.Checking
+
+    // 1. Review & Confirmation Dialog (opened when user presses Submit / Update)
+    if (showReviewDialog &&
+        duplicateCheckState !is DuplicateCheckState.DuplicatesFound &&
+        duplicateCheckState !is DuplicateCheckState.Error &&
+        uiState !is UiState.Success &&
+        uiState !is UiState.Error
+    ) {
+        MotorReviewConfirmationDialog(
+            draft = MotorReviewDraft(
+                type = type,
+                isEditMode = actualId.isNotEmpty(),
+                isPublicUser = isPublicUser,
+                category = category,
+                companyName = companyName,
+                hp = hp,
+                capacitor = capacitor,
+                slot = slot,
+                rpm = rpm,
+                amps = amps,
+                coilSize = coilSize,
+                selectedConnectionOption = selectedConnectionOption,
+                customConnection = customConnection,
+                finalConnection = finalConnection,
+                runningPitch = runningPitch,
+                runningTurn = runningTurn,
+                runningSwg = runningSwg,
+                runningWeight = runningWeight,
+                startingPitch = startingPitch,
+                startingTurn = startingTurn,
+                startingSwg = startingSwg,
+                startingWeight = startingWeight,
+                pitch = pitch,
+                turn = turn,
+                swg = swg,
+                weight = weight,
+                existingPhotoUrls = existingPhotoUrls,
+                selectedImageUris = selectedImageUris
+            ),
+            isConfirmProcessing = isConfirmProcessing,
+            onEditDetails = {
+                if (!isConfirmProcessing) {
+                    showReviewDialog = false
+                }
+            },
+            onConfirmAndSave = {
+                validateAndCheckDuplicatesOrSave()
+            }
+        )
+    }
+
+    // 2. Duplicate Detection & Upload / Save State Dialogs
+    if (!showReviewDialog && duplicateCheckState is DuplicateCheckState.Checking) {
+        LoadingDialog("Checking for Duplicate Motors...")
+    } else if (duplicateCheckState is DuplicateCheckState.DuplicatesFound && !hideDuplicateDialogWhileInspecting) {
+        val dupState = duplicateCheckState as DuplicateCheckState.DuplicatesFound
+        DuplicateWarningDialog(
+            matches = dupState.matches,
+            isAdmin = !isPublicUser,
+            isProcessing = isUploading || uiState is UiState.Loading,
+            onViewExisting = { match ->
+                hideDuplicateDialogWhileInspecting = true
+                navController.navigate("motor_detail/${match.motorType}/${match.id}")
+            },
+            onCancel = {
+                hideDuplicateDialogWhileInspecting = false
+                motorViewModel.resetDuplicateCheckState()
+            },
+            onIgnoreAndAddAnyway = {
+                val matches = dupState.matches
+                hideDuplicateDialogWhileInspecting = false
+                motorViewModel.resetDuplicateCheckState()
+                uploadPhotosAndSave(matches)
+            }
+        )
+    } else if (duplicateCheckState is DuplicateCheckState.Error) {
+        val errState = duplicateCheckState as DuplicateCheckState.Error
+        DuplicateCheckErrorDialog(
+            message = errState.message,
+            onRetry = {
+                motorViewModel.resetDuplicateCheckState()
+                validateAndCheckDuplicatesOrSave()
+            },
+            onDismiss = {
+                motorViewModel.resetDuplicateCheckState()
+            }
+        )
+    }
+
+    photoUploadError?.let { errMsg ->
+        ErrorDialog(
+            title = "Photo Upload Failed",
+            message = errMsg,
+            onRetry = {
+                photoUploadError = null
+                validateAndCheckDuplicatesOrSave()
+            },
+            onDismiss = { photoUploadError = null }
+        )
+    }
+
+    if (!showReviewDialog && uiState is UiState.Loading) {
+        LoadingDialog("Saving...")
+    } else if (!showReviewDialog && isUploading) {
         LoadingDialog(if (totalUploads > 1) "Uploading Photos ($uploadProgress/$totalUploads)..." else "Uploading Photo...")
     } else if (uiState is UiState.Success) {
-        val currentUser = authViewModel.currentUser.value
-        val isPublic = currentUser?.role == "public"
-        val title = if (isPublic) "Submitted Successfully!" else "Motor Data Saved Successfully"
-        val msg = if (isPublic) "Your motor data has been sent for Admin approval." else ""
+        val user = authViewModel.currentUser.value
+        val isPublic = user?.isAdmin() != true
+        val title = when {
+            isPublic -> "Motor Data Submitted Successfully!"
+            actualId.isNotEmpty() -> "Motor Data Updated Successfully!"
+            else -> "Motor Data Saved Successfully!"
+        }
+        val msg = when {
+            isPublic -> "Your data is waiting for Admin Approval."
+            actualId.isNotEmpty() -> "Your updated motor record has been saved to Firebase."
+            else -> "The new motor winding record is now saved in the database."
+        }
         SuccessAnimationDialog(
             title = title,
             message = msg,
+            showConfetti = true,
+            doneButtonText = "Done",
             onDismiss = {
+                motorViewModel.resetDuplicateCheckState()
                 motorViewModel.resetUiState()
                 navController.navigateUp()
             }
         )
     } else if (uiState is UiState.Error) {
         ErrorDialog(
+            title = "Save Failed",
             message = (uiState as UiState.Error).message,
             onDismiss = { motorViewModel.resetUiState() }
         )
@@ -234,7 +584,10 @@ fun AddEditMotorScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = { navController.navigateUp() }) {
+                    IconButton(onClick = {
+                        motorViewModel.resetDuplicateCheckState()
+                        navController.navigateUp()
+                    }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
@@ -292,7 +645,9 @@ fun AddEditMotorScreen(
                                         contentScale = ContentScale.Crop
                                     )
                                     IconButton(
-                                        onClick = { selectedImageUris = selectedImageUris.filter { it != uri } },
+                                        onClick = {
+                                            selectedImageUriStrings = selectedImageUriStrings.filter { it != uri.toString() }
+                                        },
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
                                             .padding(6.dp)
@@ -433,17 +788,57 @@ fun AddEditMotorScreen(
                 }
                 
                 FormSection("Running Winding", Icons.Rounded.Speed) {
-                    PremiumTextField(value = runningPitch, onValueChange = { runningPitch = it }, label = "Pitch")
-                    PremiumTextField(value = runningTurn, onValueChange = { runningTurn = it }, label = "Turn")
-                    PremiumTextField(value = runningSwg, onValueChange = { runningSwg = it }, label = "SWG")
-                    PremiumTextField(value = runningWeight, onValueChange = { runningWeight = it }, label = "Weight")
+                    PremiumTextField(
+                        value = runningPitch,
+                        onValueChange = { runningPitch = it },
+                        label = "Pitch",
+                        modifier = Modifier.testTag("single_running_pitch_input")
+                    )
+                    PremiumTextField(
+                        value = runningTurn,
+                        onValueChange = { runningTurn = it },
+                        label = "Turn",
+                        modifier = Modifier.testTag("single_running_turn_input")
+                    )
+                    PremiumTextField(
+                        value = runningSwg,
+                        onValueChange = { runningSwg = it },
+                        label = "SWG",
+                        modifier = Modifier.testTag("single_running_swg_input")
+                    )
+                    PremiumTextField(
+                        value = runningWeight,
+                        onValueChange = { runningWeight = it },
+                        label = "Weight",
+                        modifier = Modifier.testTag("single_running_weight_input")
+                    )
                 }
                 
                 FormSection("Starting Winding", Icons.Rounded.Bolt) {
-                    PremiumTextField(value = startingPitch, onValueChange = { startingPitch = it }, label = "Pitch")
-                    PremiumTextField(value = startingTurn, onValueChange = { startingTurn = it }, label = "Turn")
-                    PremiumTextField(value = startingSwg, onValueChange = { startingSwg = it }, label = "SWG")
-                    PremiumTextField(value = startingWeight, onValueChange = { startingWeight = it }, label = "Weight")
+                    PremiumTextField(
+                        value = startingPitch,
+                        onValueChange = { startingPitch = it },
+                        label = "Pitch",
+                        modifier = Modifier.testTag("single_starting_pitch_input")
+                    )
+                    PremiumTextField(
+                        value = startingTurn,
+                        onValueChange = { startingTurn = it },
+                        label = "Turn",
+                        modifier = Modifier.testTag("single_starting_turn_input")
+                    )
+                    PremiumTextField(
+                        value = startingSwg,
+                        onValueChange = { startingSwg = it },
+                        label = "SWG",
+                        modifier = Modifier.testTag("single_starting_swg_input")
+                    )
+                    PremiumTextField(
+                        value = startingWeight,
+                        onValueChange = { startingWeight = it },
+                        label = "Weight",
+                        modifier = Modifier.testTag("single_starting_weight_input")
+                    )
                 }
             } else {
                 FormSection("Motor Category & Info", Icons.Rounded.Category) {
@@ -518,10 +913,30 @@ fun AddEditMotorScreen(
                 }
                 
                 FormSection("Winding Data", Icons.Rounded.Label) {
-                    PremiumTextField(value = pitch, onValueChange = { pitch = it }, label = "Pitch")
-                    PremiumTextField(value = turn, onValueChange = { turn = it }, label = "Turn")
-                    PremiumTextField(value = swg, onValueChange = { swg = it }, label = "SWG")
-                    PremiumTextField(value = weight, onValueChange = { weight = it }, label = "Weight")
+                    PremiumTextField(
+                        value = pitch,
+                        onValueChange = { pitch = it },
+                        label = "Pitch",
+                        modifier = Modifier.testTag("three_pitch_input")
+                    )
+                    PremiumTextField(
+                        value = turn,
+                        onValueChange = { turn = it },
+                        label = "Turn",
+                        modifier = Modifier.testTag("three_turn_input")
+                    )
+                    PremiumTextField(
+                        value = swg,
+                        onValueChange = { swg = it },
+                        label = "SWG",
+                        modifier = Modifier.testTag("three_swg_input")
+                    )
+                    PremiumTextField(
+                        value = weight,
+                        onValueChange = { weight = it },
+                        label = "Weight",
+                        modifier = Modifier.testTag("three_weight_input")
+                    )
                 }
             }
             
@@ -529,113 +944,8 @@ fun AddEditMotorScreen(
 
             Button(
                 onClick = {
-                    if (companyName.isBlank()) {
-                        Toast.makeText(context, if (type == "single") "Please enter Company Name" else "Please enter Motor/Company Name", Toast.LENGTH_SHORT).show()
-                        return@Button
-                    }
-                    if (selectedConnectionOption == MotorConnectionOptions.OPTION_OTHER && customConnection.isBlank()) {
-                        Toast.makeText(context, "Please enter custom connection", Toast.LENGTH_SHORT).show()
-                        return@Button
-                    }
-
-                    val user = authViewModel.currentUser.value
-                    val isPublic = user?.role == "public"
-                    val actualId = if (id == "new") "" else id ?: ""
-                    
-                    if (isPublic && actualId.isNotEmpty()) {
-                        Toast.makeText(context, "Permission denied: Public users cannot edit motor data.", Toast.LENGTH_SHORT).show()
-                        return@Button
-                    }
-
-                    isUploading = true
-                    val authUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: ""
-                    val currentUid = user?.id?.ifBlank { authUid } ?: authUid
-                    val currentUserName = user?.name?.ifBlank { "Public User" } ?: "Public User"
-
-                    val finalStatus = if (isPublic) "pending" else if (actualId.isNotEmpty()) existingStatus.ifBlank { "approved" } else "approved"
-                    val finalCreatedBy = if (isPublic) {
-                        currentUid
-                    } else {
-                        if (actualId.isNotEmpty()) existingCreatedBy.ifEmpty { currentUid } else currentUid
-                    }
-                    val finalCreatedByName = if (isPublic) {
-                        currentUserName
-                    } else {
-                        if (actualId.isNotEmpty()) existingCreatedByName else currentUserName
-                    }
-                    val finalConnection = MotorConnectionOptions.resolveForSave(selectedConnectionOption, customConnection)
-
-                    coroutineScope.launch {
-                        var finalPhotoUrls = existingPhotoUrls
-                        if (selectedImageUris.isNotEmpty()) {
-                            val newUrls = mutableListOf<String>()
-                            totalUploads = selectedImageUris.size
-                            uploadProgress = 0
-                            for (uri in selectedImageUris) {
-                                val uploadResult = motorViewModel.uploadPhoto(context, uri)
-                                if (uploadResult.isSuccess) {
-                                    newUrls.add(uploadResult.getOrNull() ?: "")
-                                    uploadProgress++
-                                } else {
-                                    isUploading = false
-                                    val errorMsg = uploadResult.exceptionOrNull()?.message ?: "Unknown error"
-                                    Toast.makeText(context, "Photo upload failed: $errorMsg", Toast.LENGTH_LONG).show()
-                                    return@launch
-                                }
-                            }
-                            finalPhotoUrls = existingPhotoUrls + newUrls
-                        }
-                        isUploading = false
-                        
-                        if (type == "single") {
-                            val motor = SinglePhaseMotor(
-                                id = actualId,
-                                category = category,
-                                photoUrl = finalPhotoUrls.firstOrNull() ?: photoUrl,
-                                photoUrls = finalPhotoUrls,
-                                companyName = companyName.trim(),
-                                hp = hp.trim(),
-                                capacitor = capacitor.trim(),
-                                rpm = rpm.trim(),
-                                amps = amps.trim(),
-                                coilSize = coilSize.trim(),
-                                connection = finalConnection,
-                                runningPitch = runningPitch.trim(),
-                                runningTurn = runningTurn.trim(),
-                                runningSwg = runningSwg.trim(),
-                                runningWeight = runningWeight.trim(),
-                                startingPitch = startingPitch.trim(),
-                                startingTurn = startingTurn.trim(),
-                                startingSwg = startingSwg.trim(),
-                                startingWeight = startingWeight.trim(),
-                                status = finalStatus,
-                                createdBy = finalCreatedBy,
-                                createdByName = finalCreatedByName
-                            )
-                            motorViewModel.saveSinglePhase(motor)
-                        } else {
-                            val motor = ThreePhaseMotor(
-                                id = actualId,
-                                category = category,
-                                photoUrl = finalPhotoUrls.firstOrNull() ?: photoUrl,
-                                photoUrls = finalPhotoUrls,
-                                name = companyName.trim(),
-                                slot = slot.trim(),
-                                hp = hp.trim(),
-                                rpm = rpm.trim(),
-                                amps = amps.trim(),
-                                coilSize = coilSize.trim(),
-                                connection = finalConnection,
-                                pitch = pitch.trim(),
-                                turn = turn.trim(),
-                                swg = swg.trim(),
-                                weight = weight.trim(),
-                                status = finalStatus,
-                                createdBy = finalCreatedBy,
-                                createdByName = finalCreatedByName
-                            )
-                            motorViewModel.saveThreePhase(motor)
-                        }
+                    if (!isConfirmProcessing && !showReviewDialog) {
+                        showReviewDialog = true
                     }
                 },
                 modifier = Modifier
@@ -643,9 +953,19 @@ fun AddEditMotorScreen(
                     .height(56.dp)
                     .testTag("submit_motor_data_button"),
                 shape = RoundedCornerShape(16.dp),
-                enabled = !isUploading && uiState !is UiState.Loading
+                enabled = !isConfirmProcessing && !showReviewDialog
             ) {
-                Text("Submit Motor Data", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                Icon(
+                    imageVector = Icons.Rounded.FactCheck,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (actualId.isEmpty()) "Submit Motor Data" else "Review & Update",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium
+                )
             }
             
             Spacer(modifier = Modifier.height(32.dp))

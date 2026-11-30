@@ -108,7 +108,13 @@ data class SinglePhaseMotor(
     val rejectionReason: String = "",
     val reviewedAt: Long = 0L,
     val reviewedBy: String = "",
-    val reviewedByName: String = ""
+    val reviewedByName: String = "",
+    val normalizedCompanyName: String = "",
+    val companySearchTokens: List<String> = emptyList(),
+    val duplicateWarningBypassed: Boolean = false,
+    val duplicateMatchedIds: List<String> = emptyList(),
+    val duplicateBypassLevel: String = "",
+    val duplicateBypassedAt: Long = 0L
 ) {
     fun isExplicitlyApproved(): Boolean = status.trim().equals("approved", ignoreCase = true)
     fun isPending(): Boolean = status.trim().equals("pending", ignoreCase = true)
@@ -152,7 +158,13 @@ data class ThreePhaseMotor(
     val rejectionReason: String = "",
     val reviewedAt: Long = 0L,
     val reviewedBy: String = "",
-    val reviewedByName: String = ""
+    val reviewedByName: String = "",
+    val normalizedCompanyName: String = "",
+    val companySearchTokens: List<String> = emptyList(),
+    val duplicateWarningBypassed: Boolean = false,
+    val duplicateMatchedIds: List<String> = emptyList(),
+    val duplicateBypassLevel: String = "",
+    val duplicateBypassedAt: Long = 0L
 ) {
     fun isExplicitlyApproved(): Boolean = status.trim().equals("approved", ignoreCase = true)
     fun isPending(): Boolean = status.trim().equals("pending", ignoreCase = true)

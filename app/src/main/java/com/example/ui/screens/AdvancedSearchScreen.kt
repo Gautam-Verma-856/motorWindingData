@@ -79,7 +79,7 @@ fun AdvancedSearchScreen(
     var fullScreenPhotos by remember { mutableStateOf<List<String>?>(null) }
     var fullScreenInitialIndex by remember { mutableIntStateOf(0) }
 
-    var motorToDelete by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var motorToDelete by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     var motorToReject by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     LaunchedEffect(isAdmin) {
@@ -98,6 +98,8 @@ fun AdvancedSearchScreen(
         }
         SuccessAnimationDialog(
             title = title,
+            showConfetti = action == "approve",
+            doneButtonText = "Done",
             onDismiss = { motorViewModel.resetUiState() }
         )
     } else if (uiState is UiState.Error) {
@@ -107,16 +109,20 @@ fun AdvancedSearchScreen(
         )
     }
 
-    motorToDelete?.let { (mType, mId) ->
+    motorToDelete?.let { (mType, mId, summary) ->
         ConfirmationDialog(
             title = "Delete Motor Data?",
-            message = "This action cannot be undone.",
+            message = "Are you sure you want to permanently delete this motor record? This action cannot be undone.",
             confirmText = "Delete",
             isDestructive = true,
+            recordSummary = summary,
+            enabled = uiState !is UiState.Loading,
             onConfirm = {
-                if (mType == "single") motorViewModel.deleteSinglePhase(mId)
-                else motorViewModel.deleteThreePhase(mId)
-                motorToDelete = null
+                if (uiState !is UiState.Loading) {
+                    if (mType == "single") motorViewModel.deleteSinglePhase(mId)
+                    else motorViewModel.deleteThreePhase(mId)
+                    motorToDelete = null
+                }
             },
             onDismiss = { motorToDelete = null }
         )
@@ -568,7 +574,15 @@ fun AdvancedSearchScreen(
                                     isAdmin = isAdmin,
                                     onView = { navController.navigate("motor_detail/${item.typeKey}/${item.id}") },
                                     onEdit = { navController.navigate("add_edit_motor/${item.typeKey}/${item.id}") },
-                                    onDelete = { motorToDelete = item.typeKey to item.id },
+                                    onDelete = {
+                                        val summary = listOfNotNull(
+                                            item.displayName.ifBlank { "Motor Record" },
+                                            item.typeLabel,
+                                            item.category.takeIf { it.isNotBlank() },
+                                            item.hp.takeIf { it.isNotBlank() }
+                                        ).joinToString(" • ")
+                                        motorToDelete = Triple(item.typeKey, item.id, summary)
+                                    },
                                     onApprove = {
                                         if (item.typeKey == "single") motorViewModel.updateSinglePhaseStatus(item.id, "approved")
                                         else motorViewModel.updateThreePhaseStatus(item.id, "approved")

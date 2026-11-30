@@ -46,6 +46,7 @@ import com.example.model.NumericFilterSpec
 import com.example.model.SearchApprovalStatus
 import com.example.model.SearchMotorType
 import com.example.model.SearchRecentlyAdded
+import com.example.ui.components.MotorSpecChip
 import com.example.ui.components.StatusBadge
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -410,6 +411,7 @@ private fun NumericSpecInputBlock(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchMotorResultCard(
     item: MotorSearchItem,
@@ -563,26 +565,24 @@ fun SearchMotorResultCard(
                     Spacer(modifier = Modifier.width(12.dp))
                 }
 
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                val specChips = listOfNotNull(
+                    item.hp.takeIf { it.isNotBlank() && it.trim() != "-" }?.let { "HP" to it },
+                    item.rpm.takeIf { it.isNotBlank() && it.trim() != "-" }?.let { "RPM" to it },
+                    item.amps.takeIf { it.isNotBlank() && it.trim() != "-" }?.let { "Amps" to it },
+                    item.slot.takeIf { it.isNotBlank() && it.trim() != "-" }?.let { "Slot" to it },
+                    item.connection.takeIf { it.isNotBlank() && it.trim() != "-" }?.let { "Conn" to it },
+                    item.swgSummary.takeIf { it.isNotBlank() && it.trim() != "-" }?.let { "SWG" to it },
+                    item.coilSize.takeIf { it.isNotBlank() && it.trim() != "-" }?.let { "Coil" to it }
+                )
+                if (specChips.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        InfoChip("HP", item.hp.ifBlank { "-" })
-                        InfoChip("RPM", item.rpm.ifBlank { "-" })
-                        InfoChip("Amps", item.amps.ifBlank { "-" })
-                    }
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (item.slot.isNotBlank()) InfoChip("Slot", item.slot)
-                        if (item.connection.isNotBlank()) InfoChip("Conn", item.connection)
-                        if (item.swgSummary.isNotBlank()) InfoChip("SWG", item.swgSummary)
-                        if (item.coilSize.isNotBlank()) InfoChip("Coil", item.coilSize)
+                        specChips.forEach { (label, value) ->
+                            MotorSpecChip(label, value)
+                        }
                     }
                 }
             }

@@ -7,6 +7,7 @@ import com.example.model.NotificationPreferences
 import com.example.model.NotificationSettings
 import com.example.model.User
 import com.example.repository.AuthRepository
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -128,10 +129,36 @@ class AuthViewModel : ViewModel() {
         }
     }
 
+    private var activeAuthJob: Job? = null
+    private var customLoginHandlerForTest: (suspend (String, String, String?) -> Result<User>)? = null
+    private var customRegisterHandlerForTest: (suspend (String, String, String, String) -> Result<User>)? = null
+
+    fun setAuthHandlersForTest(
+        loginHandler: (suspend (String, String, String?) -> Result<User>)? = null,
+        registerHandler: (suspend (String, String, String, String) -> Result<User>)? = null
+    ) {
+        customLoginHandlerForTest = loginHandler
+        customRegisterHandlerForTest = registerHandler
+    }
+
     fun login(email: String, pass: String, expectedRole: String? = null) {
+        if (activeAuthJob?.isActive == true || _authState.value is AuthState.Loading) {
+            return
+        }
+        val trimmedEmail = email.trim()
+        if (trimmedEmail.isEmpty() || pass.isEmpty()) {
+            _currentUser.value = null
+            _authState.value = AuthState.Error("Please enter both email and password.")
+            return
+        }
         _authState.value = AuthState.Loading
-        viewModelScope.launch {
-            val res = repo.login(email, pass, expectedRole)
+        val handler = customLoginHandlerForTest
+        activeAuthJob = viewModelScope.launch {
+            val res = if (handler != null) {
+                handler(trimmedEmail, pass, expectedRole)
+            } else {
+                repo.login(trimmedEmail, pass, expectedRole)
+            }
             res.onSuccess {
                 _currentUser.value = it
                 _authState.value = AuthState.Success(it)
@@ -158,10 +185,18 @@ class AuthViewModel : ViewModel() {
     }
 
     fun register(name: String, email: String, mobile: String, pass: String) {
+        if (activeAuthJob?.isActive == true || _authState.value is AuthState.Loading) {
+            return
+        }
         val formatted = formatIndianPhoneNumber(mobile) ?: mobile.trim()
         _authState.value = AuthState.Loading
-        viewModelScope.launch {
-            val res = repo.registerPublicUser(name, email, formatted, pass)
+        val handler = customRegisterHandlerForTest
+        activeAuthJob = viewModelScope.launch {
+            val res = if (handler != null) {
+                handler(name, email, formatted, pass)
+            } else {
+                repo.registerPublicUser(name, email, formatted, pass)
+            }
             res.onSuccess {
                 _registeredEmail.value = it.email
                 _emailVerificationStatus.value = EmailVerificationStatus.Idle

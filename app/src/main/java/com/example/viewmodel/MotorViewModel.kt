@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.model.CustomCategory
 import com.example.model.CustomMotor
+import com.example.model.DuplicateMatchResult
+import com.example.model.MotorDuplicateDetector
 import com.example.model.MotorSearchEngine
 import com.example.model.MotorSearchFilter
 import com.example.model.MotorSearchItem
@@ -25,6 +27,16 @@ sealed class UiState {
     object Loading : UiState()
     data class Success(val message: String = "") : UiState()
     data class Error(val message: String) : UiState()
+}
+
+sealed class DuplicateCheckState {
+    object Idle : DuplicateCheckState()
+    object Checking : DuplicateCheckState()
+    data class DuplicatesFound(
+        val motorType: String,
+        val matches: List<DuplicateMatchResult>
+    ) : DuplicateCheckState()
+    data class Error(val message: String) : DuplicateCheckState()
 }
 
 class MotorViewModel : ViewModel() {
@@ -92,9 +104,31 @@ class MotorViewModel : ViewModel() {
     private var searchCacheIsAdmin: Boolean? = null
     private var activeSearchJob: Job? = null
 
+    // --- Smart Duplicate Detection State ---
+    private val _duplicateCheckState = MutableStateFlow<DuplicateCheckState>(DuplicateCheckState.Idle)
+    val duplicateCheckState = _duplicateCheckState.asStateFlow()
+
+    private var activeDuplicateCheckJob: Job? = null
+    private var activeSaveJob: Job? = null
+    private var activeDeleteJob: Job? = null
+    private var _duplicateCandidateSingleCache: List<SinglePhaseMotor> = emptyList()
+    private var _duplicateCandidateThreeCache: List<ThreePhaseMotor> = emptyList()
+    private var duplicateCheckErrorForTest: String? = null
+    private var customSaveHandlerForTest: (suspend (Any) -> Result<Any>)? = null
+    private var customDeleteHandlerForTest: (suspend (String, String) -> Result<Unit>)? = null
+
     fun clearData() {
         activeSearchJob?.cancel()
         activeSearchJob = null
+        activeDuplicateCheckJob?.cancel()
+        activeDuplicateCheckJob = null
+        activeSaveJob?.cancel()
+        activeSaveJob = null
+        activeDeleteJob?.cancel()
+        activeDeleteJob = null
+        _duplicateCheckState.value = DuplicateCheckState.Idle
+        _duplicateCandidateSingleCache = emptyList()
+        _duplicateCandidateThreeCache = emptyList()
         _singlePhaseMotors.value = emptyList()
         _threePhaseMotors.value = emptyList()
         _customCategories.value = emptyList()
@@ -152,10 +186,22 @@ class MotorViewModel : ViewModel() {
     }
     
     fun saveSinglePhase(motor: SinglePhaseMotor) {
-        viewModelScope.launch {
+        if (activeSaveJob?.isActive == true ||
+            _uiState.value is UiState.Loading ||
+            _uiState.value is UiState.Success
+        ) {
+            return
+        }
+        val handler = customSaveHandlerForTest
+        activeSaveJob = viewModelScope.launch {
             _uiState.value = UiState.Loading
-            repo.saveSinglePhaseMotor(motor).onSuccess { savedMotor ->
-                // Optimistically update list so the new/edited motor appears immediately
+            val saveResult = if (handler != null) {
+                @Suppress("UNCHECKED_CAST")
+                (handler(motor) as Result<SinglePhaseMotor>)
+            } else {
+                repo.saveSinglePhaseMotor(motor)
+            }
+            saveResult.onSuccess { savedMotor ->
                 val currentList = _singlePhaseMotors.value
                 val updatedList = if (currentList.any { it.id == savedMotor.id }) {
                     currentList.map { if (it.id == savedMotor.id) savedMotor else it }
@@ -164,6 +210,7 @@ class MotorViewModel : ViewModel() {
                 }
                 _singlePhaseMotors.value = updatedList
                 upsertSearchSingleCache(savedMotor)
+                _duplicateCheckState.value = DuplicateCheckState.Idle
                 loadData(lastIsAdmin, lastUserId)
                 _uiState.value = UiState.Success("save")
             }.onFailure {
@@ -173,24 +220,46 @@ class MotorViewModel : ViewModel() {
     }
     
     fun deleteSinglePhase(id: String) {
-        viewModelScope.launch {
+        if (activeDeleteJob?.isActive == true || _uiState.value is UiState.Loading) {
+            return
+        }
+        val handler = customDeleteHandlerForTest
+        activeDeleteJob = viewModelScope.launch {
             _uiState.value = UiState.Loading
-            _singlePhaseMotors.value = _singlePhaseMotors.value.filter { it.id != id }
-            removeFromSearchSingleCache(id)
-            repo.deleteSinglePhaseMotor(id).onSuccess {
+            val deleteResult = if (handler != null) {
+                handler("single", id)
+            } else {
+                repo.deleteSinglePhaseMotor(id)
+            }
+            deleteResult.onSuccess {
+                _singlePhaseMotors.value = _singlePhaseMotors.value.filter { it.id != id }
+                removeFromSearchSingleCache(id)
                 loadData(lastIsAdmin, lastUserId)
                 _uiState.value = UiState.Success("delete")
             }.onFailure {
                 loadData(lastIsAdmin, lastUserId)
-                _uiState.value = UiState.Error(it.message ?: "Failed to delete")
+                _uiState.value = UiState.Error(it.message ?: "Failed to delete motor data")
             }
         }
     }
     
     fun saveThreePhase(motor: ThreePhaseMotor) {
-        viewModelScope.launch {
+        if (activeSaveJob?.isActive == true ||
+            _uiState.value is UiState.Loading ||
+            _uiState.value is UiState.Success
+        ) {
+            return
+        }
+        val handler = customSaveHandlerForTest
+        activeSaveJob = viewModelScope.launch {
             _uiState.value = UiState.Loading
-            repo.saveThreePhaseMotor(motor).onSuccess { savedMotor ->
+            val saveResult = if (handler != null) {
+                @Suppress("UNCHECKED_CAST")
+                (handler(motor) as Result<ThreePhaseMotor>)
+            } else {
+                repo.saveThreePhaseMotor(motor)
+            }
+            saveResult.onSuccess { savedMotor ->
                 val currentList = _threePhaseMotors.value
                 val updatedList = if (currentList.any { it.id == savedMotor.id }) {
                     currentList.map { if (it.id == savedMotor.id) savedMotor else it }
@@ -199,6 +268,7 @@ class MotorViewModel : ViewModel() {
                 }
                 _threePhaseMotors.value = updatedList
                 upsertSearchThreeCache(savedMotor)
+                _duplicateCheckState.value = DuplicateCheckState.Idle
                 loadData(lastIsAdmin, lastUserId)
                 _uiState.value = UiState.Success("save")
             }.onFailure {
@@ -208,16 +278,25 @@ class MotorViewModel : ViewModel() {
     }
     
     fun deleteThreePhase(id: String) {
-        viewModelScope.launch {
+        if (activeDeleteJob?.isActive == true || _uiState.value is UiState.Loading) {
+            return
+        }
+        val handler = customDeleteHandlerForTest
+        activeDeleteJob = viewModelScope.launch {
             _uiState.value = UiState.Loading
-            _threePhaseMotors.value = _threePhaseMotors.value.filter { it.id != id }
-            removeFromSearchThreeCache(id)
-            repo.deleteThreePhaseMotor(id).onSuccess {
+            val deleteResult = if (handler != null) {
+                handler("three", id)
+            } else {
+                repo.deleteThreePhaseMotor(id)
+            }
+            deleteResult.onSuccess {
+                _threePhaseMotors.value = _threePhaseMotors.value.filter { it.id != id }
+                removeFromSearchThreeCache(id)
                 loadData(lastIsAdmin, lastUserId)
                 _uiState.value = UiState.Success("delete")
             }.onFailure {
                 loadData(lastIsAdmin, lastUserId)
-                _uiState.value = UiState.Error(it.message ?: "Failed to delete")
+                _uiState.value = UiState.Error(it.message ?: "Failed to delete motor data")
             }
         }
     }
@@ -314,10 +393,19 @@ class MotorViewModel : ViewModel() {
     }
 
     fun deleteCustomMotor(id: String) {
-        viewModelScope.launch {
+        if (activeDeleteJob?.isActive == true || _uiState.value is UiState.Loading) {
+            return
+        }
+        val handler = customDeleteHandlerForTest
+        activeDeleteJob = viewModelScope.launch {
             _uiState.value = UiState.Loading
-            _customMotors.value = _customMotors.value.filter { it.id != id }
-            repo.deleteCustomMotor(id).onSuccess {
+            val deleteResult = if (handler != null) {
+                handler("custom", id)
+            } else {
+                repo.deleteCustomMotor(id)
+            }
+            deleteResult.onSuccess {
+                _customMotors.value = _customMotors.value.filter { it.id != id }
                 loadData(lastIsAdmin, lastUserId)
                 _uiState.value = UiState.Success("delete_custom_motor")
             }.onFailure {
@@ -800,11 +888,169 @@ class MotorViewModel : ViewModel() {
     fun findSinglePhaseMotor(id: String): SinglePhaseMotor? {
         return _singlePhaseMotors.value.find { it.id == id }
             ?: _searchSingleCache.find { it.id == id }
+            ?: _duplicateCandidateSingleCache.find { it.id == id }
     }
 
     fun findThreePhaseMotor(id: String): ThreePhaseMotor? {
         return _threePhaseMotors.value.find { it.id == id }
             ?: _searchThreeCache.find { it.id == id }
+            ?: _duplicateCandidateThreeCache.find { it.id == id }
+    }
+
+    fun resetDuplicateCheckState() {
+        activeDuplicateCheckJob?.cancel()
+        activeDuplicateCheckJob = null
+        _duplicateCheckState.value = DuplicateCheckState.Idle
+    }
+
+    fun checkSinglePhaseDuplicates(
+        candidate: SinglePhaseMotor,
+        isAdmin: Boolean,
+        currentUserId: String,
+        onNoDuplicates: () -> Unit
+    ) {
+        if (activeDuplicateCheckJob?.isActive == true ||
+            _duplicateCheckState.value is DuplicateCheckState.Checking ||
+            _uiState.value is UiState.Loading
+        ) {
+            return
+        }
+
+        val testError = duplicateCheckErrorForTest
+        if (!testError.isNullOrBlank()) {
+            _duplicateCheckState.value = DuplicateCheckState.Error(testError)
+            return
+        }
+
+        if (isTestSeededMotors) {
+            val matches = MotorDuplicateDetector.detectSinglePhaseDuplicates(
+                candidate = candidate,
+                existingMotors = (_singlePhaseMotors.value + _duplicateCandidateSingleCache).distinctBy { it.id },
+                isAdmin = isAdmin,
+                currentUserId = currentUserId,
+                excludeId = candidate.id
+            )
+            if (matches.isNotEmpty()) {
+                _duplicateCheckState.value = DuplicateCheckState.DuplicatesFound("single", matches)
+            } else {
+                _duplicateCheckState.value = DuplicateCheckState.Idle
+                onNoDuplicates()
+            }
+            return
+        }
+
+        activeDuplicateCheckJob = viewModelScope.launch {
+            _duplicateCheckState.value = DuplicateCheckState.Checking
+            repo.findDuplicateCandidateSinglePhaseMotors(
+                isAdmin = isAdmin,
+                currentUserId = currentUserId,
+                companyName = candidate.companyName
+            ).onSuccess { candidates ->
+                val permittedInMemory = _singlePhaseMotors.value.filter { motor ->
+                    isAdmin || motor.isExplicitlyApproved() ||
+                        (currentUserId.isNotBlank() && motor.createdBy == currentUserId)
+                }
+                val combinedCandidates = (candidates + permittedInMemory).distinctBy { it.id }
+                _duplicateCandidateSingleCache = combinedCandidates
+                val matches = MotorDuplicateDetector.detectSinglePhaseDuplicates(
+                    candidate = candidate,
+                    existingMotors = combinedCandidates,
+                    isAdmin = isAdmin,
+                    currentUserId = currentUserId,
+                    excludeId = candidate.id
+                )
+                if (matches.isNotEmpty()) {
+                    _duplicateCheckState.value = DuplicateCheckState.DuplicatesFound("single", matches)
+                } else {
+                    _duplicateCheckState.value = DuplicateCheckState.Idle
+                    onNoDuplicates()
+                }
+            }.onFailure { err ->
+                _duplicateCheckState.value = DuplicateCheckState.Error(
+                    err.message ?: "Unable to verify duplicates due to a network error. Please retry."
+                )
+            }
+        }
+    }
+
+    fun checkThreePhaseDuplicates(
+        candidate: ThreePhaseMotor,
+        isAdmin: Boolean,
+        currentUserId: String,
+        onNoDuplicates: () -> Unit
+    ) {
+        if (activeDuplicateCheckJob?.isActive == true ||
+            _duplicateCheckState.value is DuplicateCheckState.Checking ||
+            _uiState.value is UiState.Loading
+        ) {
+            return
+        }
+
+        val testError = duplicateCheckErrorForTest
+        if (!testError.isNullOrBlank()) {
+            _duplicateCheckState.value = DuplicateCheckState.Error(testError)
+            return
+        }
+
+        if (isTestSeededMotors) {
+            val matches = MotorDuplicateDetector.detectThreePhaseDuplicates(
+                candidate = candidate,
+                existingMotors = (_threePhaseMotors.value + _duplicateCandidateThreeCache).distinctBy { it.id },
+                isAdmin = isAdmin,
+                currentUserId = currentUserId,
+                excludeId = candidate.id
+            )
+            if (matches.isNotEmpty()) {
+                _duplicateCheckState.value = DuplicateCheckState.DuplicatesFound("three", matches)
+            } else {
+                _duplicateCheckState.value = DuplicateCheckState.Idle
+                onNoDuplicates()
+            }
+            return
+        }
+
+        activeDuplicateCheckJob = viewModelScope.launch {
+            _duplicateCheckState.value = DuplicateCheckState.Checking
+            repo.findDuplicateCandidateThreePhaseMotors(
+                isAdmin = isAdmin,
+                currentUserId = currentUserId,
+                motorName = candidate.name
+            ).onSuccess { candidates ->
+                val permittedInMemory = _threePhaseMotors.value.filter { motor ->
+                    isAdmin || motor.isExplicitlyApproved() ||
+                        (currentUserId.isNotBlank() && motor.createdBy == currentUserId)
+                }
+                val combinedCandidates = (candidates + permittedInMemory).distinctBy { it.id }
+                _duplicateCandidateThreeCache = combinedCandidates
+                val matches = MotorDuplicateDetector.detectThreePhaseDuplicates(
+                    candidate = candidate,
+                    existingMotors = combinedCandidates,
+                    isAdmin = isAdmin,
+                    currentUserId = currentUserId,
+                    excludeId = candidate.id
+                )
+                if (matches.isNotEmpty()) {
+                    _duplicateCheckState.value = DuplicateCheckState.DuplicatesFound("three", matches)
+                } else {
+                    _duplicateCheckState.value = DuplicateCheckState.Idle
+                    onNoDuplicates()
+                }
+            }.onFailure { err ->
+                _duplicateCheckState.value = DuplicateCheckState.Error(
+                    err.message ?: "Unable to verify duplicates due to a network error. Please retry."
+                )
+            }
+        }
+    }
+
+    fun setDuplicateCheckTestHooks(
+        errorMessage: String? = null,
+        saveHandler: (suspend (Any) -> Result<Any>)? = null,
+        deleteHandler: (suspend (String, String) -> Result<Unit>)? = null
+    ) {
+        duplicateCheckErrorForTest = errorMessage
+        customSaveHandlerForTest = saveHandler
+        customDeleteHandlerForTest = deleteHandler
     }
 
     fun ensureMotorLoaded(type: String, id: String, isAdmin: Boolean) {

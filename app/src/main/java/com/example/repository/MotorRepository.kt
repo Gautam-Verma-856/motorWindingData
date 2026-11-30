@@ -9,6 +9,7 @@ import com.example.model.SinglePhaseMotor
 import com.example.model.ThreePhaseMotor
 import com.example.model.CustomCategory
 import com.example.model.CustomMotor
+import com.example.model.MotorDuplicateDetector
 import com.example.model.SearchMotorType
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
@@ -227,8 +228,12 @@ class MotorRepository {
             val id = motor.id.ifEmpty { db.collection("single_phase_motors").document().id }
             val currentUid = authUser.uid
             val statusToSave = motor.status.ifBlank { "pending" }
+            val cleanCompany = motor.companyName.trim()
             val motorToSave = motor.copy(
                 id = id,
+                companyName = cleanCompany,
+                normalizedCompanyName = MotorDuplicateDetector.normalizeCompanyName(cleanCompany),
+                companySearchTokens = MotorDuplicateDetector.buildCompanySearchTokens(cleanCompany),
                 status = statusToSave,
                 createdBy = motor.createdBy.ifEmpty { currentUid },
                 createdAt = if (motor.createdAt == 0L) System.currentTimeMillis() else motor.createdAt
@@ -249,20 +254,22 @@ class MotorRepository {
         return try {
             if (isAdmin) {
                 val query = db.collection("single_phase_motors").get().await()
-                Result.success(query.toObjects(SinglePhaseMotor::class.java))
+                Result.success(query.documents.mapNotNull { safeParseSinglePhaseMotor(it) })
             } else {
                 // Public user: query approved records AND user's own submissions
                 val approvedSnap = db.collection("single_phase_motors")
                     .whereEqualTo("status", "approved")
                     .get().await()
-                val approvedMotors = approvedSnap.toObjects(SinglePhaseMotor::class.java).filter { it.isExplicitlyApproved() }
+                val approvedMotors = approvedSnap.documents
+                    .mapNotNull { safeParseSinglePhaseMotor(it) }
+                    .filter { it.isExplicitlyApproved() }
                 
                 val userMotors = if (effectiveUid.isNotEmpty()) {
                     try {
                         val userSnap = db.collection("single_phase_motors")
                             .whereEqualTo("createdBy", effectiveUid)
                             .get().await()
-                        userSnap.toObjects(SinglePhaseMotor::class.java)
+                        userSnap.documents.mapNotNull { safeParseSinglePhaseMotor(it) }
                     } catch (_: Exception) {
                         emptyList()
                     }
@@ -363,8 +370,12 @@ class MotorRepository {
             val id = motor.id.ifEmpty { db.collection("three_phase_motors").document().id }
             val currentUid = authUser.uid
             val statusToSave = motor.status.ifBlank { "pending" }
+            val cleanName = motor.name.trim()
             val motorToSave = motor.copy(
                 id = id,
+                name = cleanName,
+                normalizedCompanyName = MotorDuplicateDetector.normalizeCompanyName(cleanName),
+                companySearchTokens = MotorDuplicateDetector.buildCompanySearchTokens(cleanName),
                 status = statusToSave,
                 createdBy = motor.createdBy.ifEmpty { currentUid },
                 createdAt = if (motor.createdAt == 0L) System.currentTimeMillis() else motor.createdAt
@@ -385,19 +396,21 @@ class MotorRepository {
         return try {
             if (isAdmin) {
                 val query = db.collection("three_phase_motors").get().await()
-                Result.success(query.toObjects(ThreePhaseMotor::class.java))
+                Result.success(query.documents.mapNotNull { safeParseThreePhaseMotor(it) })
             } else {
                 val approvedSnap = db.collection("three_phase_motors")
                     .whereEqualTo("status", "approved")
                     .get().await()
-                val approvedMotors = approvedSnap.toObjects(ThreePhaseMotor::class.java).filter { it.isExplicitlyApproved() }
+                val approvedMotors = approvedSnap.documents
+                    .mapNotNull { safeParseThreePhaseMotor(it) }
+                    .filter { it.isExplicitlyApproved() }
                 
                 val userMotors = if (effectiveUid.isNotEmpty()) {
                     try {
                         val userSnap = db.collection("three_phase_motors")
                             .whereEqualTo("createdBy", effectiveUid)
                             .get().await()
-                        userSnap.toObjects(ThreePhaseMotor::class.java)
+                        userSnap.documents.mapNotNull { safeParseThreePhaseMotor(it) }
                     } catch (_: Exception) {
                         emptyList()
                     }
@@ -794,7 +807,7 @@ class MotorRepository {
                     cursor = singleCursor,
                     pageSize = pageSize
                 )
-                val parsed = snap.toObjects(SinglePhaseMotor::class.java)
+                val parsed = snap.documents.mapNotNull { safeParseSinglePhaseMotor(it) }
                 singleMotors = if (isAdmin) parsed else parsed.filter { it.isExplicitlyApproved() }
                 nextSingleCursor = snap.documents.lastOrNull() ?: singleCursor
                 hasMoreSingle = snap.documents.size.toLong() >= pageSize
@@ -811,7 +824,7 @@ class MotorRepository {
                     cursor = threeCursor,
                     pageSize = pageSize
                 )
-                val parsed = snap.toObjects(ThreePhaseMotor::class.java)
+                val parsed = snap.documents.mapNotNull { safeParseThreePhaseMotor(it) }
                 threeMotors = if (isAdmin) parsed else parsed.filter { it.isExplicitlyApproved() }
                 nextThreeCursor = snap.documents.lastOrNull() ?: threeCursor
                 hasMoreThree = snap.documents.size.toLong() >= pageSize
@@ -839,7 +852,7 @@ class MotorRepository {
         }
         return try {
             val doc = db.collection("single_phase_motors").document(id).get().await()
-            val motor = doc.toObject(SinglePhaseMotor::class.java)
+            val motor = safeParseSinglePhaseMotor(doc)
             if (motor == null) {
                 Result.success(null)
             } else if (!isAdmin && !motor.isExplicitlyApproved() && motor.createdBy != authUser.uid) {
@@ -859,7 +872,7 @@ class MotorRepository {
         }
         return try {
             val doc = db.collection("three_phase_motors").document(id).get().await()
-            val motor = doc.toObject(ThreePhaseMotor::class.java)
+            val motor = safeParseThreePhaseMotor(doc)
             if (motor == null) {
                 Result.success(null)
             } else if (!isAdmin && !motor.isExplicitlyApproved() && motor.createdBy != authUser.uid) {
@@ -867,6 +880,339 @@ class MotorRepository {
             } else {
                 Result.success(motor)
             }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // --- Tolerant Firestore Document Parsing (Handles Numbers/Timestamps/Legacy Field Aliases) ---
+
+    private fun readStringField(doc: DocumentSnapshot, vararg keys: String): String {
+        val data = doc.data ?: return ""
+        for (key in keys) {
+            val value = data[key] ?: continue
+            val text = when (value) {
+                is String -> value.trim()
+                is Long -> value.toString()
+                is Int -> value.toString()
+                is Double -> java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
+                is Float -> java.math.BigDecimal.valueOf(value.toDouble()).stripTrailingZeros().toPlainString()
+                is Number -> value.toString()
+                else -> value.toString().trim()
+            }
+            if (text.isNotEmpty()) return text
+        }
+        return ""
+    }
+
+    private fun readLongField(doc: DocumentSnapshot, vararg keys: String): Long {
+        val data = doc.data ?: return 0L
+        for (key in keys) {
+            val value = data[key] ?: continue
+            when (value) {
+                is Long -> return value
+                is Int -> return value.toLong()
+                is Number -> return value.toLong()
+                is com.google.firebase.Timestamp -> return value.toDate().time
+                is java.util.Date -> return value.time
+                is String -> value.toLongOrNull()?.let { return it }
+            }
+        }
+        return 0L
+    }
+
+    private fun readBoolField(doc: DocumentSnapshot, vararg keys: String): Boolean {
+        val data = doc.data ?: return false
+        for (key in keys) {
+            val value = data[key] ?: continue
+            when (value) {
+                is Boolean -> return value
+                is String -> return value.equals("true", ignoreCase = true)
+            }
+        }
+        return false
+    }
+
+    private fun readStringListField(doc: DocumentSnapshot, key: String): List<String> {
+        val raw = doc.data?.get(key) as? List<*> ?: return emptyList()
+        return raw.mapNotNull { item -> item?.toString()?.trim()?.takeIf { it.isNotEmpty() } }
+    }
+
+    private fun safeParseSinglePhaseMotor(doc: DocumentSnapshot): SinglePhaseMotor? {
+        if (!doc.exists()) return null
+        return runCatching {
+            val parsedId = readStringField(doc, "id").ifBlank { doc.id }
+            val resolvedCompany = readStringField(doc, "companyName", "name", "motorName")
+            val resolvedPhotoUrls = readStringListField(doc, "photoUrls")
+            val resolvedPhotoUrl = readStringField(doc, "photoUrl").ifBlank { resolvedPhotoUrls.firstOrNull() ?: "" }
+            SinglePhaseMotor(
+                id = parsedId,
+                photoUrl = resolvedPhotoUrl,
+                photoUrls = resolvedPhotoUrls,
+                category = readStringField(doc, "category"),
+                companyName = resolvedCompany,
+                hp = readStringField(doc, "hp"),
+                capacitor = readStringField(doc, "capacitor"),
+                rpm = readStringField(doc, "rpm"),
+                amps = readStringField(doc, "amps"),
+                coilSize = readStringField(doc, "coilSize"),
+                connection = readStringField(doc, "connection"),
+                runningPitch = readStringField(doc, "runningPitch", "pitch"),
+                runningTurn = readStringField(doc, "runningTurn", "turn"),
+                runningSwg = readStringField(doc, "runningSwg", "swg", "wireSize"),
+                runningWeight = readStringField(doc, "runningWeight", "weight"),
+                startingPitch = readStringField(doc, "startingPitch"),
+                startingTurn = readStringField(doc, "startingTurn"),
+                startingSwg = readStringField(doc, "startingSwg"),
+                startingWeight = readStringField(doc, "startingWeight"),
+                createdAt = readLongField(doc, "createdAt"),
+                createdBy = readStringField(doc, "createdBy"),
+                createdByName = readStringField(doc, "createdByName"),
+                status = readStringField(doc, "status"),
+                adminSeen = readBoolField(doc, "adminSeen"),
+                seen = readBoolField(doc, "seen"),
+                rejectionReason = readStringField(doc, "rejectionReason"),
+                reviewedAt = readLongField(doc, "reviewedAt"),
+                reviewedBy = readStringField(doc, "reviewedBy"),
+                reviewedByName = readStringField(doc, "reviewedByName"),
+                normalizedCompanyName = readStringField(doc, "normalizedCompanyName"),
+                companySearchTokens = readStringListField(doc, "companySearchTokens"),
+                duplicateWarningBypassed = readBoolField(doc, "duplicateWarningBypassed"),
+                duplicateMatchedIds = readStringListField(doc, "duplicateMatchedIds"),
+                duplicateBypassLevel = readStringField(doc, "duplicateBypassLevel"),
+                duplicateBypassedAt = readLongField(doc, "duplicateBypassedAt")
+            )
+        }.onFailure { err ->
+            Log.w("MotorRepository", "Skipped unparseable single_phase_motors doc ${doc.id}: ${err.message}")
+        }.getOrNull()
+    }
+
+    private fun safeParseThreePhaseMotor(doc: DocumentSnapshot): ThreePhaseMotor? {
+        if (!doc.exists()) return null
+        return runCatching {
+            val parsedId = readStringField(doc, "id").ifBlank { doc.id }
+            val resolvedName = readStringField(doc, "name", "companyName", "motorName")
+            val resolvedPhotoUrls = readStringListField(doc, "photoUrls")
+            val resolvedPhotoUrl = readStringField(doc, "photoUrl").ifBlank { resolvedPhotoUrls.firstOrNull() ?: "" }
+            ThreePhaseMotor(
+                id = parsedId,
+                photoUrl = resolvedPhotoUrl,
+                photoUrls = resolvedPhotoUrls,
+                category = readStringField(doc, "category"),
+                name = resolvedName,
+                slot = readStringField(doc, "slot"),
+                hp = readStringField(doc, "hp"),
+                rpm = readStringField(doc, "rpm"),
+                amps = readStringField(doc, "amps"),
+                coilSize = readStringField(doc, "coilSize"),
+                connection = readStringField(doc, "connection"),
+                pitch = readStringField(doc, "pitch", "runningPitch"),
+                turn = readStringField(doc, "turn", "runningTurn"),
+                swg = readStringField(doc, "swg", "wireSize", "runningSwg"),
+                weight = readStringField(doc, "weight", "runningWeight"),
+                createdAt = readLongField(doc, "createdAt"),
+                createdBy = readStringField(doc, "createdBy"),
+                createdByName = readStringField(doc, "createdByName"),
+                status = readStringField(doc, "status"),
+                adminSeen = readBoolField(doc, "adminSeen"),
+                seen = readBoolField(doc, "seen"),
+                rejectionReason = readStringField(doc, "rejectionReason"),
+                reviewedAt = readLongField(doc, "reviewedAt"),
+                reviewedBy = readStringField(doc, "reviewedBy"),
+                reviewedByName = readStringField(doc, "reviewedByName"),
+                normalizedCompanyName = readStringField(doc, "normalizedCompanyName"),
+                companySearchTokens = readStringListField(doc, "companySearchTokens"),
+                duplicateWarningBypassed = readBoolField(doc, "duplicateWarningBypassed"),
+                duplicateMatchedIds = readStringListField(doc, "duplicateMatchedIds"),
+                duplicateBypassLevel = readStringField(doc, "duplicateBypassLevel"),
+                duplicateBypassedAt = readLongField(doc, "duplicateBypassedAt")
+            )
+        }.onFailure { err ->
+            Log.w("MotorRepository", "Skipped unparseable three_phase_motors doc ${doc.id}: ${err.message}")
+        }.getOrNull()
+    }
+
+    // --- Smart Duplicate Detection Queries (Rule-Compliant, Paginated & Legacy-Compatible) ---
+
+    private suspend fun queryNormalizedMatches(
+        collectionName: String,
+        rawCompany: String,
+        isAdmin: Boolean,
+        effectiveUid: String
+    ): List<DocumentSnapshot> {
+        val base = db.collection(collectionName)
+        val trimmedRaw = rawCompany.trim()
+        val norm = MotorDuplicateDetector.normalizeCompanyName(trimmedRaw)
+        val tokens = MotorDuplicateDetector.buildCompanySearchTokens(trimmedRaw)
+        if (norm.isEmpty()) return emptyList()
+
+        val docs = mutableListOf<DocumentSnapshot>()
+        if (isAdmin) {
+            runCatching {
+                docs += base.whereEqualTo("normalizedCompanyName", norm).limit(100).get().await().documents
+            }
+            if (tokens.isNotEmpty()) {
+                runCatching {
+                    docs += base.whereArrayContainsAny("companySearchTokens", tokens.take(10)).limit(150).get().await().documents
+                }
+            }
+            if (trimmedRaw.isNotEmpty()) {
+                runCatching {
+                    val primaryField = if (collectionName == "single_phase_motors") "companyName" else "name"
+                    docs += base.whereEqualTo(primaryField, trimmedRaw).limit(100).get().await().documents
+                }
+            }
+        } else {
+            runCatching {
+                docs += base.whereEqualTo("status", "approved")
+                    .whereEqualTo("normalizedCompanyName", norm)
+                    .limit(100)
+                    .get()
+                    .await()
+                    .documents
+            }
+            if (effectiveUid.isNotEmpty()) {
+                runCatching {
+                    docs += base.whereEqualTo("createdBy", effectiveUid)
+                        .limit(150)
+                        .get()
+                        .await()
+                        .documents
+                }
+            }
+        }
+        return docs.distinctBy { it.id }
+    }
+
+    private suspend fun queryPaginatedByEquality(
+        base: com.google.firebase.firestore.CollectionReference,
+        field: String,
+        value: String,
+        pageSize: Long,
+        maxPages: Int
+    ): List<DocumentSnapshot> {
+        val collected = mutableListOf<DocumentSnapshot>()
+        var cursor: DocumentSnapshot? = null
+        for (page in 0 until maxPages) {
+            var q: Query = base.whereEqualTo(field, value).limit(pageSize)
+            if (cursor != null) q = q.startAfter(cursor)
+            val snap = q.get().await()
+            collected += snap.documents
+            if (snap.documents.size.toLong() < pageSize) break
+            cursor = snap.documents.lastOrNull() ?: break
+        }
+        return collected
+    }
+
+    private suspend fun queryPaginatedPermittedDocs(
+        collectionName: String,
+        isAdmin: Boolean,
+        effectiveUid: String,
+        pageSize: Long = 300L,
+        maxPages: Int = 30
+    ): List<DocumentSnapshot> {
+        val base = db.collection(collectionName)
+        val collected = mutableListOf<DocumentSnapshot>()
+
+        if (isAdmin) {
+            var cursor: DocumentSnapshot? = null
+            for (page in 0 until maxPages) {
+                var q: Query = base.limit(pageSize)
+                if (cursor != null) q = q.startAfter(cursor)
+                val snap = q.get().await()
+                collected += snap.documents
+                if (snap.documents.size.toLong() < pageSize) break
+                cursor = snap.documents.lastOrNull() ?: break
+            }
+        } else {
+            // Public users strictly query ONLY approved records (1:1 rule-compliant) + their own submissions
+            var approvedLoaded = false
+            var primaryError: Exception? = null
+
+            try {
+                collected += queryPaginatedByEquality(base, "status", "approved", pageSize, maxPages)
+                approvedLoaded = true
+            } catch (e: Exception) {
+                primaryError = e
+            }
+
+            // Include legacy capitalized approved records safely without failing the primary query
+            runCatching {
+                collected += queryPaginatedByEquality(base, "status", "Approved", pageSize, maxPages)
+                approvedLoaded = true
+            }
+            runCatching {
+                collected += queryPaginatedByEquality(base, "status", "APPROVED", pageSize, maxPages)
+                approvedLoaded = true
+            }
+
+            var ownLoaded = false
+            if (effectiveUid.isNotEmpty()) {
+                try {
+                    collected += queryPaginatedByEquality(base, "createdBy", effectiveUid, pageSize, maxPages)
+                    ownLoaded = true
+                } catch (e: Exception) {
+                    if (primaryError == null) primaryError = e
+                }
+            }
+
+            if (!approvedLoaded && !ownLoaded) {
+                throw (primaryError ?: Exception("Unable to query motor records for duplicate verification."))
+            }
+        }
+
+        return collected.distinctBy { it.id }
+    }
+
+    suspend fun findDuplicateCandidateSinglePhaseMotors(
+        isAdmin: Boolean,
+        currentUserId: String?,
+        companyName: String
+    ): Result<List<SinglePhaseMotor>> {
+        val authUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+            ?: return Result.failure(Exception("Authentication required to check duplicates."))
+        val effectiveUid = currentUserId?.ifBlank { authUser.uid } ?: authUser.uid
+        return try {
+            val indexedDocs = queryNormalizedMatches("single_phase_motors", companyName, isAdmin, effectiveUid)
+            val permittedDocs = queryPaginatedPermittedDocs(
+                collectionName = "single_phase_motors",
+                isAdmin = isAdmin,
+                effectiveUid = effectiveUid
+            )
+            val allDocs = (indexedDocs + permittedDocs).distinctBy { it.id }
+            val motors = allDocs.mapNotNull { doc ->
+                safeParseSinglePhaseMotor(doc)
+            }.filter { motor ->
+                isAdmin || motor.isExplicitlyApproved() || motor.createdBy == effectiveUid
+            }
+            Result.success(motors)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun findDuplicateCandidateThreePhaseMotors(
+        isAdmin: Boolean,
+        currentUserId: String?,
+        motorName: String
+    ): Result<List<ThreePhaseMotor>> {
+        val authUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+            ?: return Result.failure(Exception("Authentication required to check duplicates."))
+        val effectiveUid = currentUserId?.ifBlank { authUser.uid } ?: authUser.uid
+        return try {
+            val indexedDocs = queryNormalizedMatches("three_phase_motors", motorName, isAdmin, effectiveUid)
+            val permittedDocs = queryPaginatedPermittedDocs(
+                collectionName = "three_phase_motors",
+                isAdmin = isAdmin,
+                effectiveUid = effectiveUid
+            )
+            val allDocs = (indexedDocs + permittedDocs).distinctBy { it.id }
+            val motors = allDocs.mapNotNull { doc ->
+                safeParseThreePhaseMotor(doc)
+            }.filter { motor ->
+                isAdmin || motor.isExplicitlyApproved() || motor.createdBy == effectiveUid
+            }
+            Result.success(motors)
         } catch (e: Exception) {
             Result.failure(e)
         }

@@ -495,12 +495,16 @@ fun NavGraph(
                 } else {
                     val type = backStackEntry.arguments?.getString("type") ?: "single"
                     val id = backStackEntry.arguments?.getString("id") ?: ""
+                    val currentUid = currentUser?.id?.ifBlank { FirebaseAuth.getInstance().currentUser?.uid }
+                        ?: FirebaseAuth.getInstance().currentUser?.uid
+                        ?: ""
                     MotorDetailScreen(
                         navController = navController,
                         motorViewModel = motorViewModel,
                         type = type,
                         id = id,
-                        role = currentUser?.role ?: "public"
+                        role = currentUser?.role ?: "public",
+                        currentUserId = currentUid
                     )
                 }
             }
